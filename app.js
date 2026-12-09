@@ -2,7 +2,7 @@
 'use strict';
 const MONEDAS = {CUP:'Efectivo CUP', TRANSF:'Transferencia', USD:'USD', EUR:'EUR'};
 const $ = s => document.querySelector(s);
-const fmt = n => (Math.round(n*100)/100).toLocaleString('es-ES',{maximumFractionDigits:2}).replace(/\./g,' ');
+const fmt = n => { const r=Math.round(n*100)/100, neg=r<0, [e,d]=Math.abs(r).toFixed(2).split('.'); return (neg?'−':'')+e.replace(/\B(?=(\d{3})+(?!\d))/g,' ')+(d!=='00'?','+d:''); };
 const esc = s => String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid = () => Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const hoyISO = () => { const d=new Date(); d.setMinutes(d.getMinutes()-d.getTimezoneOffset()); return d.toISOString().slice(0,10); };
