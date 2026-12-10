@@ -1,4 +1,4 @@
-// FALCONTECH Taller v0.2 — app local (sin servidor). Datos en IndexedDB de cada equipo.
+// FALCONTECH Taller v0.2.1 — app local (sin servidor). Datos en IndexedDB de cada equipo.
 'use strict';
 const MONEDAS = {CUP:'Efectivo CUP', TRANSF:'Transferencia', USD:'USD', EUR:'EUR'};
 const $ = s => document.querySelector(s);
@@ -24,6 +24,7 @@ const DB = {
 };
 
 let S = {cfg:null, cat:[], gcat:[], tab:'hoy', diaAbierto:null};
+const TASAS_DEF = {USD:950, EUR:1000};
 const REP_DEF = {trabajadores:['Alain','Daniel'], pct:30, renta:1000, fondo:1000, minimo:3000, multiplo:1000};
 const GCAT_DEF = [['Mica antiespía',1500],['Mica transparente',1000],['Cable (Lightning, C o V8)',500],['Adaptador OTG',300],['Forro',1000],['iCloud',2000]];
 
@@ -31,10 +32,11 @@ async function iniciar(){
   await DB.open();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
   S.cfg = await DB.get('cfg');
-  if (!S.cfg){ S.cfg={equipoId:uid(), equipo:'', tasas:{USD:0,EUR:0}, socios:[], reparto:{...REP_DEF}}; await DB.set('cfg',S.cfg); }
+  if (!S.cfg){ S.cfg={equipoId:uid(), equipo:'', tasas:{...TASAS_DEF}, socios:[], reparto:{...REP_DEF}}; await DB.set('cfg',S.cfg); }
   S.cat = await DB.get('catalogo');
   if (!S.cat){ S.cat=[]; for (const g of CATALOGO_INICIAL) for (const it of g.items) S.cat.push({id:uid(),cat:g.cat,nombre:it[0],precio:it[3]?it[4]:it[1],moneda:it[3]||'CUP',costo:it[2]}); await DB.set('catalogo',S.cat); }
   if (!S.cfg.reparto){ S.cfg.reparto={...REP_DEF}; await DB.set('cfg',S.cfg); }
+  if (!S.cfg.tasas || !S.cfg.tasas.USD || !S.cfg.tasas.EUR){ S.cfg.tasas={USD:(S.cfg.tasas&&S.cfg.tasas.USD)||TASAS_DEF.USD, EUR:(S.cfg.tasas&&S.cfg.tasas.EUR)||TASAS_DEF.EUR}; await DB.set('cfg',S.cfg); }
   S.gcat = await DB.get('gastos_cat');
   if (!S.gcat){ S.gcat=GCAT_DEF.map(g=>({id:uid(),nombre:g[0],monto:g[1],moneda:'CUP',efectivo:false})); await DB.set('gastos_cat',S.gcat); }
   await cargarAbierto();
@@ -45,15 +47,20 @@ async function iniciar(){
 async function cargarAbierto(){ const ds=await DB.dias(); S.diaAbierto = ds.find(d=>d.estado==='abierto' && d.equipoId===S.cfg.equipoId) || null; }
 
 // ---------- cálculos ----------
-function aCUP(monto, moneda){ if (moneda==='USD') return monto*(S.cfg.tasas.USD||0); if (moneda==='EUR') return monto*(S.cfg.tasas.EUR||0); return monto; }
+// Tasas del día: las guardadas al cerrarlo; si está abierto, las de Ajustes.
+const tasasDe = dia => (dia && dia.estado==='cerrado' && dia.tasas) ? dia.tasas : S.cfg.tasas;
+function aCUP(monto, moneda, T=S.cfg.tasas){ if (moneda==='USD') return monto*(T.USD||0); if (moneda==='EUR') return monto*(T.EUR||0); return monto; }
 function resumen(dia){
+  const T=tasasDe(dia), enCUP=o=>o.CUP+o.TRANSF+aCUP(o.USD,'USD',T)+aCUP(o.EUR,'EUR',T);
   const z=()=>({CUP:0,TRANSF:0,USD:0,EUR:0});
   const r={porMoneda:z(), costos:z(), gastos:z(), gastosEf:z(), ventas:0, piezas:0, prod:{}};
   for (const v of dia.ventas){ const t=v.precio*v.cant; r.porMoneda[v.moneda]+=t; r.costos[v.monedaCosto||'CUP']+=(v.costo||0)*v.cant; r.ventas++; r.piezas+=v.cant;
-    const p=r.prod[v.nombre]||(r.prod[v.nombre]={cant:0,total:0}); p.cant+=v.cant; p.total+=aCUP(t,v.moneda); }
+    const p=r.prod[v.nombre]||(r.prod[v.nombre]={cant:0,total:0}); p.cant+=v.cant; p.total+=aCUP(t,v.moneda,T); }
   for (const g of (dia.gastos||[])){ r.gastos[g.moneda]+=g.monto; if (g.efectivo) r.gastosEf[g.moneda]+=g.monto; }
-  // Ganancia del día en CUP (efectivo + transferencia − piezas − gastos). USD y EUR van aparte a los dueños.
-  r.gananciaCUP = r.porMoneda.CUP + r.porMoneda.TRANSF - r.costos.CUP - r.costos.TRANSF - r.gastos.CUP - r.gastos.TRANSF;
+  // Ganancia del día en CUP: todo lo vendido (USD y EUR convertidos con la tasa) − piezas − gastos (también convertidos).
+  r.tasas={USD:T.USD||0, EUR:T.EUR||0};
+  r.costosTot=enCUP(r.costos); r.gastosTot=enCUP(r.gastos);
+  r.gananciaCUP = enCUP(r.porMoneda) - r.costosTot - r.gastosTot;
   return r;
 }
 // Reparto: renta siempre; fondo solo si a cada trabajador le tocan al menos R.minimo; aguinaldo deja la base en múltiplo de R.multiplo (solo cuando hay fondo).
@@ -66,23 +73,46 @@ function calcReparto(r, quien, R, man={}){
   const cada = Math.round(Math.max(0,base)*R.pct/100/n);
   return {quien, renta, fondo, aguinaldo:ag, base, pct:R.pct, pagos:tr.map(t=>({nombre:t, toca:cada, cup:cada, usd:0, eur:0}))};
 }
+// Pago en USD cuando el CUP del día no alcanza. Mínimo de USD en múltiplos de 5.
+// Ambos: la misma cantidad a cada uno, salvo que con 5 USD en total baste: entonces se pregunta quién los coge (elegido).
+function pagoUSD(r,c,tasa,elegido){
+  const toca=c.pagos.reduce((a,p)=>a+p.toca,0);
+  const disp=Math.max(0, r.porMoneda.CUP - r.costos.CUP - r.gastosEf.CUP - c.renta - c.fondo - c.aguinaldo);
+  const usdDisp=Math.max(0, r.porMoneda.USD - r.costos.USD - r.gastosEf.USD);
+  const falta=toca-disp, info={falta, disp, usdDisp, pregunta:false, aviso:''};
+  for (const p of c.pagos){ p.cup=p.toca; p.usd=0; p.eur=0; }
+  if (falta<=0) return info;
+  if (!(tasa>0)){ info.aviso=`El efectivo CUP no alcanza (faltan ${fmt(falta)} CUP) y no hay tasa del USD en Ajustes.`; return info; }
+  const m5=x=>Math.ceil(x/5)*5, n=c.pagos.length;
+  let usd = n===1 ? [m5(falta/tasa)] : (5*tasa>=falta ? null : Array(n).fill(m5(falta/tasa/n)));
+  if (!usd){ info.pregunta=true; const i=c.pagos.findIndex(p=>p.nombre===elegido); if (i<0) return info; usd=c.pagos.map((p,j)=>j===i?5:0); }
+  const total=usd.reduce((a,b)=>a+b,0);
+  if (total>usdDisp){
+    // No pasar de los USD que hay: lo máximo posible siguiendo la misma regla.
+    usd = n===1 ? [Math.floor(usdDisp/5)*5] : (info.pregunta ? usd.map(u=>u&&usdDisp>=5?5:0) : Array(n).fill(Math.floor(usdDisp/n/5)*5));
+    const pag=usd.reduce((a,b)=>a+b,0);
+    info.aviso=`Hacen falta ${fmt(total)} USD para completar el pago y en efectivo hay ${fmt(usdDisp)} USD. Faltan ${fmt(Math.max(0,falta-pag*tasa))} CUP: revisa los pagos.`; }
+  c.pagos.forEach((p,j)=>{ p.usd=usd[j]; p.cup=p.toca-usd[j]*tasa; });
+  return info;
+}
 function quedaEfectivo(r,c){
   const pag=k=>c.pagos.reduce((a,p)=>a+(p[k]||0),0);
   return { CUP: r.porMoneda.CUP - r.costos.CUP - r.gastosEf.CUP - c.renta - c.fondo - c.aguinaldo - pag('cup'),
            USD: r.porMoneda.USD - r.costos.USD - r.gastosEf.USD - pag('usd'),
            EUR: r.porMoneda.EUR - r.costos.EUR - r.gastosEf.EUR - pag('eur') };
 }
-const montos = p => [p.cup?fmt(p.cup)+' CUP':'', p.usd?fmt(p.usd)+' USD':'', p.eur?fmt(p.eur)+' EUR':''].filter(Boolean).join(' + ') || '0';
+const montos = p => { const a=[p.cup>0?fmt(p.cup)+' CUP':'', p.usd?fmt(p.usd)+' USD':'', p.eur?fmt(p.eur)+' EUR':''].filter(Boolean).join(' + ') || (p.cup<0?'':'0');
+  return p.cup<0 ? a+` · devuelve ${fmt(-p.cup)} CUP` : a; };
 function tablaTotales(r){
   return `<div class="tot">
    <div><small>Efectivo CUP</small><b>${fmt(r.porMoneda.CUP)}</b></div>
    <div><small>Transferencia</small><b>${fmt(r.porMoneda.TRANSF)}</b></div>
    <div><small>USD</small><b>${fmt(r.porMoneda.USD)}</b></div>
    <div><small>EUR</small><b>${fmt(r.porMoneda.EUR)}</b></div>
-   <div><small>Costo de piezas (CUP)</small><b>${fmt(r.costos.CUP+r.costos.TRANSF)}</b></div>
-   <div><small>Gastos (CUP)</small><b>${fmt(r.gastos.CUP+r.gastos.TRANSF)}</b></div>
+   <div><small>Costo de piezas (en CUP)</small><b>${fmt(r.costosTot)}</b></div>
+   <div><small>Gastos (en CUP)</small><b>${fmt(r.gastosTot)}</b></div>
    <div><small>Ganancia (CUP)</small><b style="color:var(--ok)">${fmt(r.gananciaCUP)}</b></div>
-  </div>`;
+  </div>${r.tasas?`<p class="mu">USD y EUR convertidos a CUP: 1 USD = ${fmt(r.tasas.USD)} · 1 EUR = ${fmt(r.tasas.EUR)}</p>`:''}`;
 }
 function tablaCierre(c,q,titulo){
   const t = titulo || (c.quien==='ambos' ? 'Trabajaron ambos' : 'Trabajó '+c.quien);
@@ -129,7 +159,7 @@ function vHoy(){
    <label style="display:flex;gap:8px;align-items:center;font-size:14px"><input type="checkbox" id="gef" style="width:auto"> Sale del efectivo de hoy</label>
    <button class="btn sec" id="gadd">Agregar gasto</button>
    <p class="mu">Renta, fondo y aguinaldo se calculan solos al cerrar el día.</p></div>
-  <div class="card"><h2>Totales</h2>${tablaTotales(r)}${(()=>{ const c=calcReparto(r,'ambos',S.cfg.reparto); return tablaCierre(c,quedaEfectivo(r,c),'vista previa si trabajan ambos'); })()}</div>
+  <div class="card"><h2>Totales</h2>${tablaTotales(r)}${(()=>{ const c=calcReparto(r,'ambos',S.cfg.reparto), i=pagoUSD(r,c,r.tasas.USD,null); return tablaCierre(c,quedaEfectivo(r,c),'vista previa si trabajan ambos')+(i.pregunta?'<p class="mu">Con 5 USD alcanza: al cerrar se pregunta quién los coge.</p>':'')+(i.aviso?`<p style="color:var(--bad)">${esc(i.aviso)}</p>`:''); })()}</div>
   <div class="card"><h2>Ventas (${d.ventas.length})</h2>${tablaVentas(d,true)}</div>`;
   const res=$('#res'), bus=$('#bus');
   const lista=items=>res.innerHTML=items.slice(0,12).map(c=>`<button class="btn sec sm" data-id="${c.id}">${esc(c.nombre)} · <b>${fmt(c.precio)} ${c.moneda==='CUP'?'':c.moneda}</b></button>`).join('');
@@ -153,28 +183,36 @@ function tablaVentas(d,editable){
   return `<table><tr><th>Hora</th><th>Producto</th><th class="n">Cant.</th><th class="n">Cobrado</th><th class="n">Costo</th>${editable?'<th></th>':''}</tr>${filas}${gastos}</table>`;
 }
 function cerrarDia(d){
-  const r=resumen(d), R=S.cfg.reparto, man={}; let quien='ambos', c;
+  const r=resumen(d), R=S.cfg.reparto, man={}; let quien='ambos', c, info, elegido=null, aMano=false;
   const opts=[['ambos','Ambos'], ...R.trabajadores.slice(0,2).map(t=>[t,t])];
   $('#main').innerHTML=`<div class="card"><h2>Cerrar día ${esc(d.fecha)}</h2>
    <label>¿Quiénes trabajaron hoy?</label><div class="chips" id="quien">${opts.map(([k,v],i)=>`<button data-q="${esc(k)}" class="${i?'':'on'}">${esc(v)}</button>`).join('')}</div>
    <div class="row"><div><label>Renta (CUP)</label><input id="crenta" type="number"></div><div><label>Fondo (CUP)</label><input id="cfondo" type="number"></div></div>
    <p class="mu">El fondo se pone solo si a cada uno le tocan al menos ${fmt(R.minimo)} CUP. El aguinaldo deja la base en múltiplo de ${fmt(R.multiplo)}.</p>
-   <div id="pagos"></div><div id="prev"></div>
+   <div id="usd5"></div><div id="pagos"></div><div id="prev"></div>
    <br><div class="row"><button class="btn or" id="ok">Cerrar día</button><button class="btn sec" id="no">Volver</button></div></div>`;
   const prev=()=>{ $('#prev').innerHTML=tablaCierre(c,quedaEfectivo(r,c)); };
-  const calc=()=>{ c=calcReparto(r,quien,R,man); $('#crenta').value=c.renta; $('#cfondo').value=c.fondo;
-    $('#pagos').innerHTML=c.pagos.map((p,i)=>`<h3>${esc(p.nombre)}: le tocan ${fmt(p.toca)} CUP</h3><div class="row"><div><label>Se le paga en CUP</label><input data-p="${i}" data-k="cup" type="number" value="${p.cup}"></div><div><label>En USD</label><input data-p="${i}" data-k="usd" type="number" value="0"></div><div><label>En EUR</label><input data-p="${i}" data-k="eur" type="number" value="0"></div></div>`).join('')+`<p class="mu">Si el CUP del día no alcanza, baja el CUP y anota lo que se le paga en USD o EUR.</p>`;
-    $('#pagos').querySelectorAll('input').forEach(i=>i.oninput=()=>{ c.pagos[+i.dataset.p][i.dataset.k]=+i.value||0; prev(); });
+  const calc=()=>{ c=calcReparto(r,quien,R,man); info=pagoUSD(r,c,r.tasas.USD,elegido); aMano=false; $('#crenta').value=c.renta; $('#cfondo').value=c.fondo;
+    const u=S.cfg.ultimo5usd;
+    $('#usd5').innerHTML = info.pregunta ? `<h3>El CUP no alcanza por ${fmt(info.falta)}: con 5 USD basta. ¿Quién coge los 5 USD?</h3><div class="chips" id="q5">${c.pagos.map(p=>`<button data-n="${esc(p.nombre)}" class="${p.nombre===elegido?'on':''}">${esc(p.nombre)}</button>`).join('')}</div><p class="mu">${u?`La última vez los cogió ${esc(u.nombre)} (${esc(u.fecha)}).`:'Todavía no se ha dado este caso.'}</p>` : '';
+    const q5=$('#q5'); if (q5) q5.onclick=e=>{ const b=e.target.closest('button'); if(!b) return; elegido=b.dataset.n; calc(); };
+    $('#pagos').innerHTML=c.pagos.map((p,i)=>`<h3>${esc(p.nombre)}: le tocan ${fmt(p.toca)} CUP</h3><div class="row"><div><label>Se le paga en CUP</label><input data-p="${i}" data-k="cup" type="number" value="${p.cup}"></div><div><label>En USD</label><input data-p="${i}" data-k="usd" type="number" value="${p.usd}"></div><div><label>En EUR</label><input data-p="${i}" data-k="eur" type="number" value="${p.eur}"></div></div>${p.cup<0?`<p class="mu">Devuelve ${fmt(-p.cup)} CUP a la caja.</p>`:''}`).join('')
+      +(info.falta>0&&!info.pregunta&&!info.aviso?`<p class="mu">El CUP no alcanzaba por ${fmt(info.falta)}: se paga parte en USD (1 USD = ${fmt(r.tasas.USD)}).</p>`:'')
+      +(info.aviso?`<p style="color:var(--bad)">${esc(info.aviso)}</p>`:'')
+      +`<p class="mu">Puedes cambiar a mano lo que se le paga en CUP, USD o EUR. Un CUP negativo es lo que devuelve a la caja.</p>`;
+    $('#pagos').querySelectorAll('input').forEach(i=>i.oninput=()=>{ aMano=true; c.pagos[+i.dataset.p][i.dataset.k]=+i.value||0; prev(); });
     prev(); };
   $('#quien').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; quien=b.dataset.q; $('#quien').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b)); calc(); };
   $('#crenta').onchange=()=>{ man.renta=+$('#crenta').value||0; calc(); };
   $('#cfondo').onchange=()=>{ man.fondo=+$('#cfondo').value||0; calc(); };
   $('#no').onclick=()=>pintar();
-  $('#ok').onclick=async()=>{ const q=quedaEfectivo(r,c);
+  $('#ok').onclick=async()=>{ if (info.pregunta && !elegido && !aMano) return alert('Elige quién coge los 5 USD.');
+    const q=quedaEfectivo(r,c);
     if (q.CUP<0 && !confirm(`El efectivo CUP queda en ${fmt(q.CUP)}. ¿Cerrar igual?`)) return;
     if (!confirm('¿Cerrar el día? Después no se puede editar.')) return;
     d.estado='cerrado'; d.cerrado=new Date().toISOString(); d.tasas={...S.cfg.tasas}; d.cierre={...c, queda:q};
-    await DB.guardarDia(d); S.diaAbierto=null; toast('Día cerrado');
+    await DB.guardarDia(d);
+    if (info.pregunta && elegido && !aMano){ S.cfg.ultimo5usd={nombre:elegido, fecha:d.fecha}; await DB.set('cfg',S.cfg); } S.diaAbierto=null; toast('Día cerrado');
     if (confirm('¿Guardar ahora el archivo del día para verlo en otro equipo?')) exportar([d], `falcontech_${d.fecha}_${slug(d.equipo)}.json`);
     pintar(); };
   calc();
@@ -201,7 +239,7 @@ function csv(dias,nombre){
     for (const g of (d.gastos||[])) L.push([d.fecha,d.equipo,'','Gasto: '+g.desc,'',g.cant||1,g.unit??g.monto,MONEDAS[g.moneda],-g.monto,'','',g.efectivo?'sale del efectivo':'']);
     const c=d.cierre; if (c){ const f=(n,m,mo)=>L.push([d.fecha,d.equipo,'',n,'','','',mo||'CUP',m,'','','cierre']);
       f('Renta',-c.renta); f('Fondo',-c.fondo); f('Aguinaldo',-c.aguinaldo);
-      for (const p of c.pagos){ if(p.cup) f('Pago '+p.nombre,-p.cup); if(p.usd) f('Pago '+p.nombre,-p.usd,'USD'); if(p.eur) f('Pago '+p.nombre,-p.eur,'EUR'); }
+      for (const p of c.pagos){ if(p.cup) f((p.cup<0?'Devuelve ':'Pago ')+p.nombre,-p.cup); if(p.usd) f('Pago '+p.nombre,-p.usd,'USD'); if(p.eur) f('Pago '+p.nombre,-p.eur,'EUR'); }
       f('Quedó en efectivo',c.queda.CUP); f('Quedó en efectivo',c.queda.USD,'USD'); f('Quedó en efectivo',c.queda.EUR,'EUR'); }
   }
   descargar('\ufeff'+L.map(r=>r.map(c=>`"${String(c??'').replace(/"/g,'""')}"`).join(';')).join('\r\n'),nombre,'text/csv');
@@ -213,8 +251,8 @@ async function vReportes(){
   m.innerHTML=`<div class="card"><h2>Reporte por fechas</h2><div class="row"><div><label>Desde</label><input type="date" id="d1" value="${ini}"></div><div><label>Hasta</label><input type="date" id="d2" value="${hoy}"></div></div><br><div class="row"><button class="btn" id="ver">Ver</button><button class="btn sec" id="csv">Descargar para Excel</button></div></div><div id="rep"></div>`;
   const sel=async()=>(await DB.dias()).filter(d=>d.estado==='cerrado'&&d.fecha>=$('#d1').value&&d.fecha<=$('#d2').value);
   $('#ver').onclick=async()=>{ const ds=await sel(); const z=()=>({CUP:0,TRANSF:0,USD:0,EUR:0});
-    const acc={porMoneda:z(),costos:z(),gastos:z(),gananciaCUP:0,prod:{}}, c={renta:0,fondo:0,aguinaldo:0,pagos:[]}, q={CUP:0,USD:0,EUR:0}, per={};
-    for (const d of ds){ const r=resumen(d); for (const k in acc.porMoneda){ acc.porMoneda[k]+=r.porMoneda[k]; acc.costos[k]+=r.costos[k]; acc.gastos[k]+=r.gastos[k]; } acc.gananciaCUP+=r.gananciaCUP;
+    const acc={porMoneda:z(),costos:z(),gastos:z(),costosTot:0,gastosTot:0,gananciaCUP:0,prod:{}}, c={renta:0,fondo:0,aguinaldo:0,pagos:[]}, q={CUP:0,USD:0,EUR:0}, per={};
+    for (const d of ds){ const r=resumen(d); for (const k in acc.porMoneda){ acc.porMoneda[k]+=r.porMoneda[k]; acc.costos[k]+=r.costos[k]; acc.gastos[k]+=r.gastos[k]; } acc.gananciaCUP+=r.gananciaCUP; acc.costosTot+=r.costosTot; acc.gastosTot+=r.gastosTot;
       for (const [n,p] of Object.entries(r.prod)){ const a=acc.prod[n]||(acc.prod[n]={cant:0,total:0}); a.cant+=p.cant; a.total+=p.total; }
       const k=d.cierre; if (k){ c.renta+=k.renta; c.fondo+=k.fondo; c.aguinaldo+=k.aguinaldo; for (const m in q) q[m]+=k.queda[m];
         for (const p of k.pagos){ const a=per[p.nombre]||(per[p.nombre]={nombre:p.nombre,cup:0,usd:0,eur:0}); a.cup+=p.cup; a.usd+=p.usd; a.eur+=p.eur; } } }
@@ -252,12 +290,12 @@ function pintaGcat(){
 function vAjustes(){
   const m=$('#main'); const c=S.cfg, R=c.reparto;
   m.innerHTML=`<div class="card"><h2>Este equipo</h2><label>Nombre</label><input id="eq" value="${esc(c.equipo)}"></div>
-  <div class="card"><h2>Tasas de cambio (a CUP)</h2><div class="row"><div><label>1 USD =</label><input id="tu" type="number" value="${c.tasas.USD||''}"></div><div><label>1 EUR =</label><input id="te" type="number" value="${c.tasas.EUR||''}"></div></div><p class="mu">Se guardan con cada día al cerrarlo.</p></div>
+  <div class="card"><h2>Tasas de cambio (a CUP)</h2><div class="row"><div><label>1 USD =</label><input id="tu" type="number" value="${c.tasas.USD||''}"></div><div><label>1 EUR =</label><input id="te" type="number" value="${c.tasas.EUR||''}"></div></div><p class="mu">Se usan para sumar a la ganancia (base del 30 %) las ventas en USD y EUR, y para pagar en USD cuando el CUP no alcanza. Se guardan con cada día al cerrarlo.</p></div>
   <div class="card"><h2>Reparto de ganancias</h2><p class="mu">Al cerrar el día se pregunta quiénes trabajaron (Ambos, o uno solo).</p>
    <div class="row"><div><label>Trabajador 1</label><input id="t1" value="${esc(R.trabajadores[0])}"></div><div><label>Trabajador 2</label><input id="t2" value="${esc(R.trabajadores[1])}"></div></div>
    <div class="row"><div><label>% de la ganancia para los trabajadores</label><input id="rpct" type="number" value="${R.pct}"></div><div><label>Renta (CUP)</label><input id="rren" type="number" value="${R.renta}"></div><div><label>Fondo (CUP)</label><input id="rfon" type="number" value="${R.fondo}"></div></div>
    <div class="row"><div><label>Mínimo por trabajador para poner fondo</label><input id="rmin" type="number" value="${R.minimo}"></div><div><label>Aguinaldo: redondear la base a múltiplo de</label><input id="rmul" type="number" value="${R.multiplo}"></div></div></div>
-  <div class="card"><button class="btn" id="g">Guardar ajustes</button> <span class="mu">v0.2</span></div>`;
+  <div class="card"><button class="btn" id="g">Guardar ajustes</button> <span class="mu">v0.2.1</span></div>`;
   $('#g').onclick=async()=>{ c.equipo=$('#eq').value.trim(); c.tasas={USD:+$('#tu').value||0,EUR:+$('#te').value||0};
     const t1=$('#t1').value.trim(), t2=$('#t2').value.trim(); if(!t1||!t2) return alert('Faltan los nombres de los trabajadores.');
     c.reparto={trabajadores:[t1,t2], pct:+$('#rpct').value||0, renta:+$('#rren').value||0, fondo:+$('#rfon').value||0, minimo:+$('#rmin').value||0, multiplo:+$('#rmul').value||0};
