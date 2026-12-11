@@ -1,4 +1,4 @@
-// FALCONTECH Taller v0.2.1 — app local (sin servidor). Datos en IndexedDB de cada equipo.
+// FALCONTECH Taller v0.2.2 — app local (sin servidor). Datos en IndexedDB de cada equipo.
 'use strict';
 const MONEDAS = {CUP:'Efectivo CUP', TRANSF:'Transferencia', USD:'USD', EUR:'EUR'};
 const $ = s => document.querySelector(s);
@@ -49,6 +49,7 @@ async function cargarAbierto(){ const ds=await DB.dias(); S.diaAbierto = ds.find
 // ---------- cálculos ----------
 // Tasas del día: las guardadas al cerrarlo; si está abierto, las de Ajustes.
 const tasasDe = dia => (dia && dia.estado==='cerrado' && dia.tasas) ? dia.tasas : S.cfg.tasas;
+const normNom = s => (s||'').toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replace(/\s+/g,' ').trim();
 function aCUP(monto, moneda, T=S.cfg.tasas){ if (moneda==='USD') return monto*(T.USD||0); if (moneda==='EUR') return monto*(T.EUR||0); return monto; }
 function resumen(dia){
   const T=tasasDe(dia), enCUP=o=>o.CUP+o.TRANSF+aCUP(o.USD,'USD',T)+aCUP(o.EUR,'EUR',T);
@@ -150,7 +151,10 @@ function vHoy(){
     <div class="row"><div><label>Cantidad</label><input id="cant" type="number" min="1" value="1"></div><div><label>Precio unitario</label><input id="pre" type="number" min="0"></div><div><label>Pago</label><select id="mon">${Object.entries(MONEDAS).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></div></div>
     <div class="row"><div><label>Costo de pieza (unidad)</label><input id="cos" type="number" min="0" value="0"></div><div><label>Moneda del costo</label><select id="mcos">${Object.entries(MONEDAS).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></div><div><label>Cliente</label><select id="cli"><option>hombre</option><option>mujer</option><option value="">—</option></select></div></div>
     <label>Nota (modelo, cliente…)</label><input id="nota">
-    <br><br><div class="row"><button class="btn" id="add">Agregar venta</button><button class="btn sec" id="can">Cancelar</button></div>
+    <div id="acat" style="display:none"><label style="display:flex;gap:8px;align-items:center;font-size:14px;margin-top:10px"><input type="checkbox" id="acchk" style="width:auto"> Agregar al catálogo</label>
+     <div class="row" id="acrow"><div><label>Categoría</label><select id="acsel">${cats.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('')}${cats.includes('Otros')?'':'<option value="Otros">Otros</option>'}<option value="__nueva">+ Nueva categoría…</option></select></div><div id="acnuevaw" style="display:none"><label>Nueva categoría</label><input id="acnueva" placeholder="Nombre de la categoría"></div></div>
+     <p class="mu">Solo sale si el nombre no está en el catálogo. Un producto que ya existe nunca se cambia desde aquí.</p></div>
+    <br><div class="row"><button class="btn" id="add">Agregar venta</button><button class="btn sec" id="can">Cancelar</button></div>
    </div>
   </div>
   <div class="card"><h2>Gastos del día</h2>
@@ -161,17 +165,26 @@ function vHoy(){
    <p class="mu">Renta, fondo y aguinaldo se calculan solos al cerrar el día.</p></div>
   <div class="card"><h2>Totales</h2>${tablaTotales(r)}${(()=>{ const c=calcReparto(r,'ambos',S.cfg.reparto), i=pagoUSD(r,c,r.tasas.USD,null); return tablaCierre(c,quedaEfectivo(r,c),'vista previa si trabajan ambos')+(i.pregunta?'<p class="mu">Con 5 USD alcanza: al cerrar se pregunta quién los coge.</p>':'')+(i.aviso?`<p style="color:var(--bad)">${esc(i.aviso)}</p>`:''); })()}</div>
   <div class="card"><h2>Ventas (${d.ventas.length})</h2>${tablaVentas(d,true)}</div>`;
-  const res=$('#res'), bus=$('#bus');
+  const res=$('#res'), bus=$('#bus'); let catSel=null;
+  const enCat=n=>{ const k=normNom(n); return !!k && S.cat.some(c=>normNom(c.nombre)===k); };
+  const revisaCat=()=>{ const n=$('#nom').value.trim(), w=$('#acat'); if(!n||enCat(n)){ w.style.display='none'; $('#acchk').checked=false; return; } if(w.style.display==='none'){ w.style.display='block'; $('#acchk').checked=true; $('#acsel').value=catSel||'Otros'; $('#acnuevaw').style.display='none'; $('#acrow').style.display='flex'; } };
+  $('#nom').oninput=revisaCat;
+  $('#acchk').onchange=()=>{ $('#acrow').style.display=$('#acchk').checked?'flex':'none'; };
+  $('#acsel').onchange=()=>{ const nv=$('#acsel').value==='__nueva'; $('#acnuevaw').style.display=nv?'block':'none'; if(nv) $('#acnueva').focus(); };
   const lista=items=>res.innerHTML=items.slice(0,12).map(c=>`<button class="btn sec sm" data-id="${c.id}">${esc(c.nombre)} · <b>${fmt(c.precio)} ${c.moneda==='CUP'?'':c.moneda}</b></button>`).join('');
   bus.oninput=()=>{ const q=bus.value.toLowerCase().normalize('NFD').replace(/\p{M}/gu,''); lista(q?S.cat.filter(c=>c.nombre.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').includes(q)):[]); if(q) res.insertAdjacentHTML('beforeend',`<button class="btn sec sm" data-libre="1">+ Otro: "${esc(bus.value)}"</button>`); };
-  $('#cats').onclick=e=>{ const c=e.target.dataset.c; if(!c) return; $('#cats').querySelectorAll('button').forEach(b=>b.classList.toggle('on',b===e.target)); lista(S.cat.filter(x=>x.cat===c)); };
+  $('#cats').onclick=e=>{ const c=e.target.dataset.c; if(!c) return; $('#cats').querySelectorAll('button').forEach(b=>b.classList.toggle('on',b===e.target)); catSel=c; lista(S.cat.filter(x=>x.cat===c)); };
   res.onclick=e=>{ const b=e.target.closest('button'); if(!b) return; const f=$('#form'); f.style.display='block';
     if (b.dataset.libre){ $('#nom').value=bus.value; $('#pre').value=''; $('#cos').value=0; $('#mon').value='CUP'; }
     else { const c=S.cat.find(x=>x.id===b.dataset.id); $('#nom').value=c.nombre; $('#pre').value=c.precio; $('#cos').value=c.costo||0; $('#mon').value=c.moneda; $('#mcos').value='CUP'; }
-    $('#pre').focus(); };
+    $('#acat').style.display='none'; revisaCat(); $('#pre').focus(); };
   $('#can').onclick=()=>{ $('#form').style.display='none'; };
   $('#add').onclick=async()=>{ const v={id:uid(),t:new Date().toISOString(),nombre:$('#nom').value.trim(),cant:+$('#cant').value||1,precio:+$('#pre').value||0,moneda:$('#mon').value,costo:+$('#cos').value||0,monedaCosto:$('#mcos').value,cliente:$('#cli').value,nota:$('#nota').value.trim()};
-    if(!v.nombre) return alert('Falta el producto.'); d.ventas.push(v); await DB.guardarDia(d); toast('Venta agregada'); pintar(); };
+    if(!v.nombre) return alert('Falta el producto.');
+    let alCat=false; if ($('#acat').style.display!=='none' && $('#acchk').checked && !enCat(v.nombre)){
+      let cat=$('#acsel').value; if(cat==='__nueva') cat=$('#acnueva').value.trim(); if(!cat) return alert('Escribe la nueva categoría o desmarca "Agregar al catálogo".');
+      S.cat.push({id:uid(),cat,nombre:v.nombre,precio:v.precio,moneda:v.moneda,costo:v.costo}); await DB.set('catalogo',S.cat); alCat=true; }
+    d.ventas.push(v); await DB.guardarDia(d); toast(alCat?'Venta agregada y guardada en el catálogo':'Venta agregada'); pintar(); };
   $('#gchips').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; const g=S.gcat.find(x=>x.id===b.dataset.g); $('#gdes').value=g.nombre; $('#gmon').value=g.monto; $('#gmo').value=g.moneda; $('#gef').checked=!!g.efectivo; $('#gcan').value=1; $('#gcan').focus(); };
   $('#gadd').onclick=async()=>{ const cant=+$('#gcan').value||1, unit=+$('#gmon').value||0; const g={id:uid(),desc:$('#gdes').value.trim(),cant,unit,monto:unit*cant,moneda:$('#gmo').value,efectivo:$('#gef').checked}; if(!g.desc||!g.monto) return; d.gastos.push(g); await DB.guardarDia(d); toast('Gasto agregado'); pintar(); };
   $('#main').querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{ if(!confirm('¿Borrar esta línea?')) return; d.ventas=d.ventas.filter(x=>x.id!==b.dataset.del); d.gastos=d.gastos.filter(x=>x.id!==b.dataset.del); await DB.guardarDia(d); pintar(); });
@@ -295,7 +308,7 @@ function vAjustes(){
    <div class="row"><div><label>Trabajador 1</label><input id="t1" value="${esc(R.trabajadores[0])}"></div><div><label>Trabajador 2</label><input id="t2" value="${esc(R.trabajadores[1])}"></div></div>
    <div class="row"><div><label>% de la ganancia para los trabajadores</label><input id="rpct" type="number" value="${R.pct}"></div><div><label>Renta (CUP)</label><input id="rren" type="number" value="${R.renta}"></div><div><label>Fondo (CUP)</label><input id="rfon" type="number" value="${R.fondo}"></div></div>
    <div class="row"><div><label>Mínimo por trabajador para poner fondo</label><input id="rmin" type="number" value="${R.minimo}"></div><div><label>Aguinaldo: redondear la base a múltiplo de</label><input id="rmul" type="number" value="${R.multiplo}"></div></div></div>
-  <div class="card"><button class="btn" id="g">Guardar ajustes</button> <span class="mu">v0.2.1</span></div>`;
+  <div class="card"><button class="btn" id="g">Guardar ajustes</button> <span class="mu">v0.2.2</span></div>`;
   $('#g').onclick=async()=>{ c.equipo=$('#eq').value.trim(); c.tasas={USD:+$('#tu').value||0,EUR:+$('#te').value||0};
     const t1=$('#t1').value.trim(), t2=$('#t2').value.trim(); if(!t1||!t2) return alert('Faltan los nombres de los trabajadores.');
     c.reparto={trabajadores:[t1,t2], pct:+$('#rpct').value||0, renta:+$('#rren').value||0, fondo:+$('#rfon').value||0, minimo:+$('#rmin').value||0, multiplo:+$('#rmul').value||0};
