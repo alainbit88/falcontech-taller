@@ -1,4 +1,4 @@
-// FALCONTECH Taller v0.2.2 — app local (sin servidor). Datos en IndexedDB de cada equipo.
+// FALCONTECH Taller v0.2.3 — app local (sin servidor). Datos en IndexedDB de cada equipo.
 'use strict';
 const MONEDAS = {CUP:'Efectivo CUP', TRANSF:'Transferencia', USD:'USD', EUR:'EUR'};
 const $ = s => document.querySelector(s);
@@ -308,7 +308,7 @@ function vAjustes(){
    <div class="row"><div><label>Trabajador 1</label><input id="t1" value="${esc(R.trabajadores[0])}"></div><div><label>Trabajador 2</label><input id="t2" value="${esc(R.trabajadores[1])}"></div></div>
    <div class="row"><div><label>% de la ganancia para los trabajadores</label><input id="rpct" type="number" value="${R.pct}"></div><div><label>Renta (CUP)</label><input id="rren" type="number" value="${R.renta}"></div><div><label>Fondo (CUP)</label><input id="rfon" type="number" value="${R.fondo}"></div></div>
    <div class="row"><div><label>Mínimo por trabajador para poner fondo</label><input id="rmin" type="number" value="${R.minimo}"></div><div><label>Aguinaldo: redondear la base a múltiplo de</label><input id="rmul" type="number" value="${R.multiplo}"></div></div></div>
-  <div class="card"><button class="btn" id="g">Guardar ajustes</button> <span class="mu">v0.2.2</span></div>`;
+  <div class="card"><button class="btn" id="g">Guardar ajustes</button> <span class="mu">v0.2.3</span></div>`;
   $('#g').onclick=async()=>{ c.equipo=$('#eq').value.trim(); c.tasas={USD:+$('#tu').value||0,EUR:+$('#te').value||0};
     const t1=$('#t1').value.trim(), t2=$('#t2').value.trim(); if(!t1||!t2) return alert('Faltan los nombres de los trabajadores.');
     c.reparto={trabajadores:[t1,t2], pct:+$('#rpct').value||0, renta:+$('#rren').value||0, fondo:+$('#rfon').value||0, minimo:+$('#rmin').value||0, multiplo:+$('#rmul').value||0};
