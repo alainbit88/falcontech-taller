@@ -76,3 +76,46 @@ Las ventas no se editan: si una quedó mal, se borra y se anota de nuevo.
 2. Confirma **¿Borrar esta línea?** con **Aceptar**.
 
 Solo se puede borrar mientras el día está abierto.
+
+## 4.5. Ventas en USD, EUR o por transferencia
+
+- Elige en **Pago** la forma en que pagó el cliente. El **precio** se escribe **en esa moneda**: una eSIM cobrada en dólares es precio `20` y pago **USD**, no 19 000.
+- Una venta en dos monedas (por ejemplo, parte en USD y parte en CUP) se anota como **dos ventas**: una con lo cobrado en USD y otra con lo cobrado en CUP. Pon la misma nota en las dos para reconocerlas.
+- En **Totales** cada moneda se suma por separado (Efectivo CUP, Transferencia, USD, EUR). Para la **ganancia**, los USD y EUR se convierten a CUP con las tasas de **Ajustes** (por defecto 1 USD = 950 y 1 EUR = 1 000). Debajo de los totales se ve la tasa usada.
+- La **transferencia** cuenta para la ganancia, pero no está en la caja: no forma parte del efectivo que queda al cerrar.
+
+## 4.6. El costo de la pieza
+
+- El costo es lo que se pagó por la pieza que se puso: pantalla, batería, puerto de carga…
+- Se escribe por **unidad**; la app lo multiplica por la cantidad.
+- Si la pieza se pagó en USD, elige **USD** en **Moneda del costo**: se resta de los USD de la caja y se convierte a CUP para la ganancia.
+- La app **resta el costo** de la ganancia y también del efectivo que queda, porque se supone que la pieza se pagó con el dinero del día. Por eso **no hace falta** anotar el costo de la pieza también como gasto.
+
+## 4.7. Un producto que no está en el catálogo
+
+**a) Venderlo sin guardarlo en el catálogo**
+
+1. Escribe el nombre en el buscador, por ejemplo `Pantalla Moto G24`.
+2. Al final de los resultados aparece **+ Otro: "Pantalla Moto G24"**. Tócalo.
+3. El formulario se abre con ese nombre, el precio vacío y el costo en 0. Completa precio, pago y costo.
+
+**b) Venderlo y agregarlo al catálogo a la vez** (desde la versión 0.2.2)
+
+Cuando el nombre del producto **no existe** en el catálogo, debajo de la nota aparece marcada la casilla **Agregar al catálogo** con su **Categoría**:
+
+1. Deja la casilla marcada.
+2. Elige la categoría: una de las existentes, **Otros** o **+ Nueva categoría…** (entonces escribe el nombre de la nueva categoría en el campo que aparece).
+3. Completa la venta y pulsa **Agregar venta**. Sale el aviso **Venta agregada y guardada en el catálogo**.
+
+El producto queda en el catálogo con el **precio, la moneda y el costo** de esa venta, y la próxima vez aparece en el buscador.
+
+<!-- CAPTURA: 04-agregar-al-catalogo.png | Formulario con un producto nuevo («Pantalla Moto G24») y la casilla Agregar al catálogo marcada con la categoría Pantallas -->
+> 📷 Captura pendiente: venta de un producto nuevo con la casilla «Agregar al catálogo» marcada y la categoría elegida.
+
+Detalles importantes:
+
+- Si al empezar elegiste una categoría con los botones, la casilla propone esa categoría; si no, propone **Otros**.
+- Si no quieres guardarlo en el catálogo, **desmarca** la casilla antes de pulsar **Agregar venta**.
+- Si elegiste **+ Nueva categoría…** y dejaste el nombre vacío, la app avisa: *«Escribe la nueva categoría o desmarca "Agregar al catálogo".»*
+- La app compara los nombres **sin mayúsculas, sin tildes y sin espacios de más**: `mica  HIDROGEL antiespia` es el mismo producto que *Mica hidrogel antiespía*, así que la casilla no sale.
+- **Un producto que ya existe nunca se cambia desde aquí**, aunque se cobre otro precio en esa venta. Para cambiar el precio de verdad, usa la pestaña **Catálogo** (capítulo 5).
